@@ -277,7 +277,7 @@
   </div>
 
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-  <script src="https://unpkg.com/leaflet.heat@0.2.0/dist/leaflet-heat.js"></script>
+  <script src="https://unpkg.com"></script>
 
   <script>
     // ---------- Инициализация карты ----------
@@ -405,29 +405,115 @@
       document.getElementById('cnt-deficit').innerText = nDeficit;
     }
 
-      function buildHeat(heatData) {
+    function buildHeat(heatData) {
+      // 1. Собираем точки с реальными значениями lux
       const pts = heatData.features.map(function (f) {
-        return [
-          f.geometry.coordinates[1],
-          f.geometry.coordinates[0],
-          Math.min(f.properties.lux / 15, 1.0) // Делитель 15 делает карту ярче
-        ];
+        return {
+          lat: f.geometry.coordinates[1],
+          lng: f.geometry.coordinates[0],
+          lux: Number(f.properties.lux ?? f.properties['Освещённость, лк'] ?? 0)
+        };
       });
-      heatLayer = L.heatLayer(pts, {
-        radius: 24, 
-        blur: 16, 
-        maxZoom: 18,
-        minOpacity: 0.7,
-        gradient: {
-          0.0: 'rgba(0,0,0,0)',
-          0.2: '#8b0000',
-          0.4: '#ff0000',
-          0.6: '#ffa500',
-          0.8: '#00ff00',
-          1.0: '#006400'
+
+      // Функция перевода реальных люксов в цвет (без суммирования плотности!)
+      function getLuxRGB(lux) {
+        if (lux <= 0) return { r: 139, g: 0, b: 0, a: 180 };
+        if (lux < 2) {
+          const t = lux / 2;
+          return { r: Math.round(139 + t * 116), g: Math.round(t * 42), b: 0, a: 180 };
+        }
+        if (lux < 6) {
+          const t = (lux - 2) / 4;
+          return { r: 255, g: Math.round(42 + t * 145), b: 0, a: 185 };
+        }
+        if (lux < 15) {
+          const t = (lux - 6) / 9;
+          return { r: Math.round(255 - t * 207), g: Math.round(187 + t * 22), b: Math.round(t * 88), a: 190 };
+        }
+        return { r: 48, g: 209, b: 88, a: 195 };
+      }
+
+
+      // 2. Создаём кастомный слой Canvas с IDW-интерполяцией
+      const IDWLayer = L.Layer.extend({
+        onAdd: function (map) {
+          this._map = map;
+          this._canvas = L.DomUtil.create('canvas', 'leaflet-layer');
+          this._canvas.style.pointerEvents = 'none';
+          this._canvas.style.filter = 'blur(8px)'; // Мягкое сглаживание переходов
+          map.getPanes().overlayPane.appendChild(this._canvas);
+          map.on('moveend zoomend resize', this._reset, this);
+          this._reset();
+        },
+        onRemove: function (map) {
+          map.getPanes().overlayPane.removeChild(this._canvas);
+          map.off('moveend zoomend resize', this._reset, this);
+        },
+        _reset: function () {
+          const size = this._map.getSize();
+          const topLeft = this._map.containerPointToLayerPoint([0, 0]);
+          L.DomUtil.setPosition(this._canvas, topLeft);
+          this._canvas.width = size.x;
+          this._canvas.height = size.y;
+          this._draw();
+        },
+        _draw: function () {
+          const ctx = this._canvas.getContext('2d');
+          const w = this._canvas.width;
+          const h = this._canvas.height;
+          ctx.clearRect(0, 0, w, h);
+
+          // Переводим координаты точек в пиксели экрана
+          const screenPts = pts.map(p => {
+            const pt = this._map.latLngToContainerPoint([p.lat, p.lng]);
+            return { x: pt.x, y: pt.y, lux: p.lux };
+          });
+
+          // Вычисляем радиус влияния точки в пикселях (примерно 45 метров на местности)
+          const p1 = this._map.latLngToContainerPoint([45.041, 41.955]);
+          const p2 = this._map.latLngToContainerPoint([45.0414, 41.955]);
+          const maxRadius = Math.max(Math.abs(p1.y - p2.y) * 1.1, 18);
+          const maxRadiusSq = maxRadius * maxRadius;
+
+          const step = 4; // Шаг сетки в пикселях для быстрой отрисовки
+          for (let y = 0; y < h; y += step) {
+            for (let x = 0; x < w; x += step) {
+              let weightSum = 0;
+              let valSum = 0;
+              let minDistSq = Infinity;
+
+              for (let i = 0; i < screenPts.length; i++) {
+                const dx = x - screenPts[i].x;
+                const dy = y - screenPts[i].y;
+                const distSq = dx * dx + dy * dy;
+
+                if (distSq < maxRadiusSq) {
+                  if (distSq < minDistSq) minDistSq = distSq;
+                  const weight = 1 / (distSq + 15); // Обратно пропорционально квадрату расстояния
+                  weightSum += weight;
+                  valSum += screenPts[i].lux * weight;
+                }
+              }
+
+              if (weightSum > 0) {
+                const avgLux = valSum / weightSum;
+                const c = getLuxRGB(avgLux);
+                // Плавное затухание на краях коридора
+                const edgeFade = Math.max(0, 1 - Math.sqrt(minDistSq) / maxRadius);
+                const alpha = (c.a / 255) * Math.min(edgeFade * 1.8, 1);
+
+                ctx.fillStyle = 'rgba(' + c.r + ',' + c.g + ',' + c.b + ',' + alpha.toFixed(2) + ')';
+                ctx.fillRect(x, y, step, step);
+              }
+            }
+          }
         }
       });
+
+      heatLayer = new IDWLayer();
     }
+
+
 
     // ---------- Отрисовка точек с учётом фильтра ----------
     function renderPoints() {
