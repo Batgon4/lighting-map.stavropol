@@ -417,21 +417,18 @@
 
       // Функция перевода реальных люксов в цвет (без суммирования плотности!)
       function getLuxRGB(lux) {
-        if (lux <= 0) return { r: 139, g: 0, b: 0, a: 180 };
         if (lux < 2) {
-          const t = lux / 2;
-          return { r: Math.round(139 + t * 116), g: Math.round(t * 42), b: 0, a: 180 };
+          const t = Math.max(0, lux) / 2;
+          return { r: Math.round(160 + t * 95), g: Math.round(t * 59), b: Math.round(t * 48), a: 185 };
         }
         if (lux < 6) {
           const t = (lux - 2) / 4;
-          return { r: 255, g: Math.round(42 + t * 145), b: 0, a: 185 };
+          return { r: 255, g: Math.round(59 + t * 155), b: 10, a: 185 };
         }
-        if (lux < 15) {
-          const t = (lux - 6) / 9;
-          return { r: Math.round(255 - t * 207), g: Math.round(187 + t * 22), b: Math.round(t * 88), a: 190 };
-        }
-        return { r: 48, g: 209, b: 88, a: 195 };
+        const t = Math.min((lux - 6) / 14, 1);
+        return { r: Math.round(48 - t * 30), g: Math.round(209 - t * 40), b: Math.round(88 - t * 30), a: 195 };
       }
+
 
 
       // 2. Создаём кастомный слой Canvas с IDW-интерполяцией
