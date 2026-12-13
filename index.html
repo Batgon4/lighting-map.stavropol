@@ -1,0 +1,451 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Карта освещённости территории | СП 52.13330</title>
+
+  <!-- Leaflet CSS -->
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
+    body, html { height: 100%; width: 100%; background: #0f1419; color: #e6edf3; overflow: hidden; }
+
+    #map { height: 100%; width: 100%; z-index: 1; }
+
+    .sidebar {
+      position: absolute; top: 16px; left: 16px; width: 340px;
+      max-height: calc(100vh - 32px);
+      background: rgba(18, 25, 33, 0.92);
+      backdrop-filter: blur(10px);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      border-radius: 12px; padding: 18px; z-index: 1000;
+      overflow-y: auto;
+      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.6);
+    }
+
+    .sidebar h1 { font-size: 16px; font-weight: 700; color: #ffffff; letter-spacing: 0.3px; margin-bottom: 4px; }
+    .sidebar .subtitle { font-size: 12px; color: #8b949e; margin-bottom: 14px; line-height: 1.4; }
+
+    .section-title {
+      font-size: 11px; text-transform: uppercase; letter-spacing: 0.8px;
+      color: #8b949e; margin: 14px 0 8px 0; font-weight: 600;
+    }
+
+    .stats-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 10px; }
+    .stat-card {
+      background: rgba(255, 255, 255, 0.04);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      border-radius: 8px; padding: 10px;
+    }
+    .stat-card .val { font-size: 18px; font-weight: 700; color: #fff; }
+    .stat-card .lbl { font-size: 11px; color: #8b949e; margin-top: 2px; }
+
+    .filter-list { display: flex; flex-direction: column; gap: 6px; }
+    .filter-btn {
+      display: flex; align-items: center; justify-content: space-between;
+      background: rgba(255, 255, 255, 0.04);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      border-radius: 8px; padding: 8px 10px; color: #e6edf3; font-size: 12px;
+      cursor: pointer; transition: all 0.2s; text-align: left;
+    }
+    .filter-btn:hover { background: rgba(255, 255, 255, 0.09); }
+    .filter-btn.active { border-color: #58a6ff; background: rgba(88, 166, 255, 0.15); }
+    .dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; margin-right: 8px; flex-shrink: 0; }
+    .badge { background: rgba(255, 255, 255, 0.1); padding: 2px 7px; border-radius: 10px; font-size: 11px; font-weight: 600; }
+
+    .layer-toggle {
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 7px 0; border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+      font-size: 13px; cursor: pointer;
+    }
+    .layer-toggle:last-child { border-bottom: none; }
+    .layer-toggle input { accent-color: #58a6ff; width: 16px; height: 16px; cursor: pointer; }
+
+    .legend-box {
+      background: rgba(255, 255, 255, 0.03);
+      border-radius: 8px; padding: 10px; margin-top: 8px; font-size: 11px;
+    }
+    .legend-row { display: flex; align-items: center; margin-bottom: 5px; }
+    .legend-row:last-child { margin-bottom: 0; }
+
+    /* --- НОВЫЕ СТИЛИ ДЛЯ ТЕПЛОВОЙ ШКАЛЫ --- */
+    .legend-heat-bar {
+      height: 12px;
+      border-radius: 6px;
+      background: linear-gradient(to right, #8b0000, #ff0000, #ffa500, #00ff00, #006400);
+      margin-bottom: 6px;
+      border: 1px solid rgba(255, 255, 255, 0.15);
+      box-shadow: 0 2px 6px rgba(0,0,0,0.4);
+    }
+    .legend-heat-labels {
+      display: flex;
+      justify-content: space-between;
+      font-size: 11px;
+      color: #8b949e;
+    }
+    /* ------------------------------------- */
+
+    .leaflet-popup-content-wrapper, .leaflet-popup-tip {
+      background: #161b22; color: #e6edf3;
+      border: 1px solid rgba(255, 255, 255, 0.15);
+      border-radius: 10px; box-shadow: 0 8px 24px rgba(0,0,0,0.7);
+    }
+    .popup-title { font-size: 13px; font-weight: 700; margin-bottom: 6px; color: #fff; border-bottom: 1px solid rgba(255,255,255,0.1); padding-bottom: 4px; }
+    .popup-row { font-size: 12px; margin: 4px 0; }
+    .popup-lux { font-size: 16px; font-weight: 700; color: #ffd60a; }
+
+    .loading-overlay {
+      position: absolute; inset: 0; z-index: 2000;
+      background: rgba(15, 20, 25, 0.85);
+      display: flex; align-items: center; justify-content: center;
+      font-size: 14px; color: #8b949e; transition: opacity 0.3s;
+    }
+    .loading-overlay.hidden { opacity: 0; pointer-events: none; }
+    .error-box { color: #ff453a; text-align: center; padding: 20px; max-width: 420px; }
+
+    @media (max-width: 600px) {
+      .sidebar { width: calc(100% - 24px); left: 12px; top: auto; bottom: 12px; max-height: 45vh; }
+    }
+  </style>
+</head>
+<body>
+
+  <div class="sidebar">
+    <h1>КАРТА ОСВЕЩЁННОСТИ</h1>
+    <div class="subtitle">Натурные замеры уличного освещения (лк) • Оценка по нормативам СП 52.13330.2016</div>
+
+    <div class="stats-grid">
+      <div class="stat-card">
+        <div class="val" id="stat-total">—</div>
+        <div class="lbl">Точек замера</div>
+      </div>
+      <div class="stat-card">
+        <div class="val" id="stat-avg">—</div>
+        <div class="lbl">Средняя яркость</div>
+      </div>
+    </div>
+
+    <div class="section-title">Фильтр по нормативам СП 52.13330</div>
+    <div class="filter-list">
+      <button class="filter-btn active" data-filter="all">
+        <span>Все точки замеров</span>
+        <span class="badge" id="cnt-all">0</span>
+      </button>
+      <button class="filter-btn" data-filter="norm">
+        <span><i class="dot" style="background:#30d158; box-shadow:0 0 8px #30d158;"></i>Соответствует норме (≥ 6 лк)</span>
+        <span class="badge" id="cnt-norm">0</span>
+      </button>
+      <button class="filter-btn" data-filter="border">
+        <span><i class="dot" style="background:#ffd60a; box-shadow:0 0 8px #ffd60a;"></i>Допустимо для дорожек (2–6 лк)</span>
+        <span class="badge" id="cnt-border">0</span>
+      </button>
+      <button class="filter-btn" data-filter="deficit">
+        <span><i class="dot" style="background:#ff453a; box-shadow:0 0 8px #ff453a;"></i>Дефицит / Тёмная зона (&lt; 2 лк)</span>
+        <span class="badge" id="cnt-deficit">0</span>
+      </button>
+    </div>
+
+    <div class="section-title">Слои веб-карты</div>
+    <div>
+      <label class="layer-toggle">
+        <span>Точки замеров (СП 52.13330)</span>
+        <input type="checkbox" id="chk-sp" checked />
+      </label>
+      <label class="layer-toggle">
+        <span>Точки по яркости (градиент lux)</span>
+        <input type="checkbox" id="chk-lux" />
+      </label>
+      <label class="layer-toggle">
+        <span>Тепловая карта освещённости</span>
+        <input type="checkbox" id="chk-heat" checked />
+      </label>
+      <label class="layer-toggle">
+        <span>Слепые зоны (дефицит &lt; 2 лк)</span>
+        <input type="checkbox" id="chk-blind" />
+      </label>
+      <label class="layer-toggle">
+        <span>Границы территории</span>
+        <input type="checkbox" id="chk-border" checked />
+      </label>
+    </div>
+
+    <div class="section-title">Легенда шкалы яркости (lux)</div>
+    <div class="legend-box">
+      <div class="legend-row"><i class="dot" style="background:#fff7bc;"></i> 15 – 50 лк (Высокая освещённость)</div>
+      <div class="legend-row"><i class="dot" style="background:#fd8d3c;"></i> 10 – 15 лк (Средняя освещённость)</div>
+      <div class="legend-row"><i class="dot" style="background:#74c476;"></i> 5 – 10 лк (Достаточная)</div>
+      <div class="legend-row"><i class="dot" style="background:#2a839e;"></i> 1 – 5 лк (Низкая освещённость)</div>
+      <div class="legend-row"><i class="dot" style="background:#2c3e6b;"></i> 0 лк (Освещение отсутствует)</div>
+          <div class="section-title">Шкала тепловой карты (СП)</div>
+    <div class="legend-box">
+      <div class="legend-heat-bar"></div>
+      <div class="legend-heat-labels">
+        <span>0 лк (дефицит)</span>
+        <span>15+ лк (норма)</span>
+      </div>
+    </div>
+    </div>
+  </div>
+
+  <div id="map"></div>
+
+  <div class="loading-overlay" id="loading">
+    <div>Загрузка данных карты…</div>
+  </div>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="https://unpkg.com/leaflet.heat@0.2.0/dist/leaflet-heat.js"></script>
+
+  <script>
+    // ---------- Инициализация карты ----------
+    const map = L.map('map', { zoomControl: false }).setView([45.0418, 41.955], 16);
+    L.control.zoom({ position: 'topright' }).addTo(map);
+    L.control.scale({ metric: true, imperial: false, position: 'bottomright' }).addTo(map);
+
+    // ---------- Подложки (без API-ключа) ----------
+    const darkCanvas = L.tileLayer(
+      'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}',
+      {
+        maxZoom: 16,
+        attribution: 'Tiles © Esri — Esri, DeLorme, NAVTEQ | Данные замеров: СП 52.13330'
+      }
+    );
+
+    const esriSatellite = L.tileLayer(
+      'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+      {
+        maxZoom: 19,
+        attribution: 'Tiles © Esri — Source: Esri, i-cubed, USDA, USGS, AEX, GeoEye, Getmapping, Aerogrid, IGN, IGP, UPR-EGP, and GIS User Community'
+      }
+    );
+
+    const osmStandard = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      maxZoom: 19,
+      attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
+    });
+
+    // По умолчанию — тёмная подложка Esri
+    darkCanvas.addTo(map);
+
+    // ---------- Переключатель подложек ----------
+    const baseLayers = {
+      'Тёмная (Esri Dark Canvas)': darkCanvas,
+      'Спутник (Esri World Imagery)': esriSatellite,
+      'OpenStreetMap (стандарт)': osmStandard
+    };
+
+    L.control.layers(baseLayers, null, {
+      position: 'topright',
+      collapsed: false
+    }).addTo(map);
+
+    // ---------- Состояние ----------
+    let allPoints = [];        // [{fid, lat, lng, lux, status}]
+    let currentFilter = 'all';
+    let borderLayer = null;
+    let heatLayer = null;
+
+    const spLayerGroup     = L.layerGroup();
+    const luxLayerGroup    = L.layerGroup();
+    const blindZonesGroup  = L.layerGroup();
+
+    // ---------- Цвета ----------
+    function getSPColor(lux) {
+      if (lux < 2) return '#ff453a';
+      if (lux < 6) return '#ffd60a';
+      return '#30d158';
+    }
+    function getLuxColor(lux) {
+      if (lux >= 15) return '#fff7bc';
+      if (lux >= 10) return '#fd8d3c';
+      if (lux >= 5)  return '#74c476';
+      if (lux >= 1)  return '#2a839e';
+      return '#2c3e6b';
+    }
+    function createPopup(p) {
+      return '<div class="popup-title">Точка замера №' + p.fid + '</div>' +
+             '<div class="popup-row">Освещённость: <span class="popup-lux">' + p.lux + ' лк</span></div>' +
+             '<div class="popup-row">Статус: <b>' + p.status + '</b></div>';
+    }
+
+    // ---------- Загрузка GeoJSON ----------
+    async function loadGeoJSON(url) {
+      const r = await fetch(url);
+      if (!r.ok) throw new Error('Не удалось загрузить ' + url + ' (HTTP ' + r.status + ')');
+      return r.json();
+    }
+
+    // ---------- Построение слоёв ----------
+    function buildBorders(bordersData) {
+      borderLayer = L.geoJSON(bordersData, {
+        style: {
+          color: '#ff453a', weight: 2, opacity: 0.85,
+          fillColor: '#ff453a', fillOpacity: 0.04
+        }
+      });
+    }
+
+    function buildPoints(spData) {
+      allPoints = spData.features.map(function (f) {
+        return {
+          fid:    f.properties.fid,
+          lat:    f.geometry.coordinates[1],
+          lng:    f.geometry.coordinates[0],
+          lux:    f.properties['Освещённость, лк'],
+          status: f.properties['Статус освещения']
+        };
+      });
+
+      // Статистика
+      let sum = 0, nNorm = 0, nBorder = 0, nDeficit = 0;
+      allPoints.forEach(function (p) {
+        sum += p.lux;
+        if (p.lux < 2) nDeficit++;
+        else if (p.lux < 6) nBorder++;
+        else nNorm++;
+
+        // Слепые зоны
+        if (p.lux < 2) {
+          L.circle([p.lat, p.lng], {
+            radius: 20, color: '#ff453a', weight: 1, dashArray: '4, 4',
+            fillColor: '#ff453a', fillOpacity: 0.22
+          }).bindPopup('<b>Слепая зона (дефицит света)</b><br>Замер №' + p.fid + ': ' + p.lux + ' лк')
+            .addTo(blindZonesGroup);
+        }
+      });
+
+      document.getElementById('stat-total').innerText = allPoints.length;
+      document.getElementById('stat-avg').innerText   = (sum / allPoints.length).toFixed(1) + ' лк';
+      document.getElementById('cnt-all').innerText     = allPoints.length;
+      document.getElementById('cnt-norm').innerText    = nNorm;
+      document.getElementById('cnt-border').innerText  = nBorder;
+      document.getElementById('cnt-deficit').innerText = nDeficit;
+    }
+
+      function buildHeat(heatData) {
+      const pts = heatData.features.map(function (f) {
+        return [
+          f.geometry.coordinates[1],
+          f.geometry.coordinates[0],
+          Math.min(f.properties.lux / 15, 1.0) // Делитель 15 делает карту ярче
+        ];
+      });
+      heatLayer = L.heatLayer(pts, {
+        radius: 24, 
+        blur: 16, 
+        maxZoom: 18,
+        minOpacity: 0.7,
+        gradient: {
+          0.0: 'rgba(0,0,0,0)',
+          0.2: '#8b0000',
+          0.4: '#ff0000',
+          0.6: '#ffa500',
+          0.8: '#00ff00',
+          1.0: '#006400'
+        }
+      });
+    }
+
+    // ---------- Отрисовка точек с учётом фильтра ----------
+    function renderPoints() {
+      spLayerGroup.clearLayers();
+      luxLayerGroup.clearLayers();
+
+      allPoints.forEach(function (p) {
+        if (currentFilter === 'norm'    && p.lux < 6) return;
+        if (currentFilter === 'border'  && (p.lux < 2 || p.lux >= 6)) return;
+        if (currentFilter === 'deficit' && p.lux >= 2) return;
+
+        const latlng = [p.lat, p.lng];
+
+        L.circleMarker(latlng, {
+          radius: 6, fillColor: getSPColor(p.lux), color: '#ffffff',
+          weight: 1.2, opacity: 1, fillOpacity: 0.95
+        }).bindPopup(createPopup(p)).addTo(spLayerGroup);
+
+        L.circleMarker(latlng, {
+          radius: 6, fillColor: getLuxColor(p.lux), color: '#ffffff',
+          weight: 1.2, opacity: 1, fillOpacity: 0.95
+        }).bindPopup(createPopup(p)).addTo(luxLayerGroup);
+      });
+    }
+
+    // ---------- Обработчики ----------
+    document.querySelectorAll('.filter-btn').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        document.querySelectorAll('.filter-btn').forEach(function (b) {
+          b.classList.remove('active');
+        });
+        btn.classList.add('active');
+        currentFilter = btn.dataset.filter;
+        renderPoints();
+      });
+    });
+
+    function toggleLayer(name, visible) {
+      const mapLayers = {
+        'sp':     spLayerGroup,
+        'lux':    luxLayerGroup,
+        'heat':   heatLayer,
+        'blind':  blindZonesGroup,
+        'border': borderLayer
+      };
+      const layer = mapLayers[name];
+      if (!layer) return;
+      if (visible) map.addLayer(layer);
+      else map.removeLayer(layer);
+    }
+
+    document.getElementById('chk-sp').addEventListener('change',     function () { toggleLayer('sp',     this.checked); });
+    document.getElementById('chk-lux').addEventListener('change',    function () { toggleLayer('lux',    this.checked); });
+    document.getElementById('chk-heat').addEventListener('change',   function () { toggleLayer('heat',   this.checked); });
+    document.getElementById('chk-blind').addEventListener('change',  function () { toggleLayer('blind',  this.checked); });
+    document.getElementById('chk-border').addEventListener('change', function () { toggleLayer('border', this.checked); });
+
+    // ---------- Старт ----------
+    (async function init() {
+      const loadingEl = document.getElementById('loading');
+      try {
+        const [borders, sp, heat] = await Promise.all([
+          loadGeoJSON('data/borders.geojson'),
+          loadGeoJSON('data/sp_norms.geojson'),
+          loadGeoJSON('data/heatmap.geojson')
+        ]);
+
+        buildBorders(borders);
+        buildPoints(sp);
+        buildHeat(heat);
+        renderPoints();
+
+        // Подключаем слои согласно чекбоксам по умолчанию
+        if (document.getElementById('chk-border').checked) borderLayer.addTo(map);
+        if (document.getElementById('chk-sp').checked)     spLayerGroup.addTo(map);
+        if (document.getElementById('chk-heat').checked)   heatLayer.addTo(map);
+
+        // Вписываем карту по границам с учётом левой панели
+        const isMobile = window.matchMedia('(max-width: 600px)').matches;
+        const padTL = isMobile ? L.point(20, 20) : L.point(370, 20);
+        const padBR = isMobile ? L.point(20, 20) : L.point(20, 20);
+        map.fitBounds(borderLayer.getBounds(), {
+          paddingTopLeft: padTL,
+          paddingBottomRight: padBR
+        });
+
+        loadingEl.classList.add('hidden');
+      } catch (err) {
+        console.error(err);
+        loadingEl.innerHTML =
+          '<div class="error-box">' +
+          '<b style="color:#ff453a;">Ошибка загрузки данных</b><br><br>' +
+          err.message + '<br><br>' +
+          '<span style="font-size:11px;color:#8b949e;">' +
+          'Если вы открыли index.html напрямую через file://, запустите локальный сервер ' +
+          '(например, <code>python -m http.server</code>) или загрузите проект на GitHub Pages.' +
+          '</span></div>';
+      }
+    })();
+  </script>
+</body>
+</html>
